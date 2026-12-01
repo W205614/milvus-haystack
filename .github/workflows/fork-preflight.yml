@@ -1,0 +1,103 @@
+name: Fork preflight
+
+on:
+  push:
+    branches:
+      - 'codex/preflight/**'
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE_SHA: 'f47df7312546e1815d20c73a7e3e8d578cd56256'
+
+jobs:
+  lint:
+    name: Lint and type check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+
+      - name: Verify candidate SHA
+        run: |
+          sha="$(git rev-parse HEAD)"
+          test "$sha" = "$CANDIDATE_SHA"
+          printf 'Candidate SHA %s\n' "$sha"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.11"
+
+      - name: Install Hatch
+        uses: pypa/hatch@f647ed70d49adb885f53a27d1c7f5bdaeacf2c60
+        with:
+          version: "1.16.5"
+
+      - name: Lint
+        run: hatch run lint:all
+
+  test:
+    name: Test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11"]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+
+      - name: Verify candidate SHA
+        run: |
+          sha="$(git rev-parse HEAD)"
+          test "$sha" = "$CANDIDATE_SHA"
+          printf 'Candidate SHA %s\n' "$sha"
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install Hatch
+        uses: pypa/hatch@f647ed70d49adb885f53a27d1c7f5bdaeacf2c60
+        with:
+          version: "1.16.5"
+
+      - name: Run Milvus
+        run: |
+          wget https://raw.githubusercontent.com/milvus-io/milvus/master/scripts/standalone_embed.sh
+          bash standalone_embed.sh start
+          sleep 5
+          echo "\nMilvus server started!"
+
+      - name: Record Milvus versions
+        run: |
+          hatch run python - <<'PY'
+          from importlib.metadata import version
+          from pymilvus import MilvusClient
+
+          print("PyMilvus:", version("pymilvus"))
+          client = MilvusClient(uri="http://localhost:19530")
+          print("Milvus Server:", client.get_server_version(timeout=10))
+          PY
+
+      - name: Run tests
+        run: hatch run cov
+
+      - name: Stop and Remove Milvus
+        if: always()
+        run: |
+          bash standalone_embed.sh stop
+          echo "\nMilvus server stopped and removed!"
